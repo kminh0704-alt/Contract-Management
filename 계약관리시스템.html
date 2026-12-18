@@ -326,6 +326,23 @@ window.fbLoadExtraFees = async function(){
   return null;
 };
 
+// ========== 메모 (관리자 전용) ==========
+window.fbSaveMemos = async function(memos){
+  try{
+    await setDoc(doc(db,"realestate","memos"),{data:JSON.stringify(memos),updatedAt:new Date().toISOString()});
+    return true;
+  }catch(e){console.error("메모 저장 오류:",e);return false;}
+};
+// 성공: 배열(없으면 빈 배열) / 실패: null
+window.fbLoadMemos = async function(){
+  try{
+    var snap=await getDoc(doc(db,"realestate","memos"));
+    if(snap.exists()){return JSON.parse(snap.data().data);}
+    return [];
+  }catch(e){console.error("메모 불러오기 오류:",e);}
+  return null;
+};
+
 // ========== 접속 승인 (사무실 외부 접속) ==========
 window.fbAccessGet = async function(id){
   var s = await getDoc(doc(db,"accessApprovals",id));
@@ -1232,12 +1249,15 @@ function bindLogin(){
 }
 function mainHTML(){
   var u=G.user;
-  var tabs=u.role==="admin"?[{k:"contracts",l:"📋 계약관리"},{k:"extrafees",l:"💵 기타수수료"},{k:"salary",l:"💰 급여정산"},{k:"monthly",l:"📊 매달납부"}]:[{k:"contracts",l:"📋 계약관리"}];
+  // 직원은 계약관리·기타수수료만 접근 (이전 관리자 탭이 남아 있어도 차단)
+  if(u.role!=="admin"&&G.tab!=="contracts"&&G.tab!=="extrafees")G.tab="contracts";
+  var tabs=u.role==="admin"?[{k:"contracts",l:"📋 계약관리"},{k:"extrafees",l:"💵 기타수수료"},{k:"salary",l:"💰 급여정산"},{k:"monthly",l:"📊 매달납부"},{k:"memo",l:"📝 메모"}]:[{k:"contracts",l:"📋 계약관리"},{k:"extrafees",l:"💵 기타수수료"}];
   var tabHtml=tabs.map(function(t){return '<button class="tbtn'+(G.tab===t.k?" on":"")+'" data-tab="'+t.k+'">'+t.l+'</button>';}).join("");
   var body="";
   if(G.tab==="contracts")body=contractsHTML();
   else if(G.tab==="extrafees")body=extraFeesHTML();
   else if(G.tab==="salary")body=salaryHTML();
+  else if(G.tab==="memo")body=memoHTML();
   else body=monthlyHTML();
   return '<div class="hdr">'+
     '<div class="hlogo"><div class="hlogo-icon">🏠</div><span class="hlogo-name">광교이편한세상</span><span class="hlogo-sub">&nbsp;| 계약관리시스템</span></div>'+
@@ -1400,7 +1420,7 @@ function extraFeesHTML(){
         '<td><b>'+e.assignee+'</b></td>'+
         '<td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+e.prop+'">'+e.prop+'</td>'+
         '<td style="max-width:200px;color:#555;font-size:11px">'+(e.content?'<div style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:1.4">'+e.content+'</div>':'<span style="color:#ddd">-</span>')+'</td>'+
-        '<td><span class="badge ef-goto-sal" data-month="'+e.month+'" style="background:#8e44ad;cursor:pointer" title="클릭하면 급여정산 '+e.month+'월로 이동">'+e.month+'</span></td>'+
+        '<td><span class="badge ef-goto-sal" data-month="'+e.month+'" style="background:#8e44ad;cursor:'+(u.role==="admin"?"pointer":"default")+'"'+(u.role==="admin"?' title="클릭하면 급여정산 '+e.month+'월로 이동"':'')+'>'+e.month+'</span></td>'+
         '<td style="font-weight:800;color:#e74c3c">₩'+W(e.amt)+'</td>'+
         '<td style="color:#888;font-size:11px">'+e.note+'</td>'+
         (u.role==="admin"?'<td><button class="btn-del efdel" data-eid="'+e.id+'" onclick="event.stopPropagation()">삭제</button></td>':'')+
@@ -1411,7 +1431,7 @@ function extraFeesHTML(){
     '<div class="scard" style="border-left-color:#e74c3c"><div class="sl">💰 필터 합계</div><div class="sv">₩'+W(total)+'</div></div>'+
     '<div class="scard" style="border-left-color:#27ae60"><div class="sl">💰 전체 합계</div><div class="sv">₩'+W(EXTRAFEES.reduce(function(s,e){return s+(e.amt||0);},0))+'</div></div>'+
   '</div>'+
-  '<div class="info-box">🏷 적용월 클릭 → 급여정산 해당 월로 이동 (기타수수료 자동 합산 반영)</div>'+
+  (u.role==="admin"?'<div class="info-box">🏷 적용월 클릭 → 급여정산 해당 월로 이동 (기타수수료 자동 합산 반영)</div>':'')+
   '<div class="fbar"><input class="inp" style="flex:1;min-width:180px" id="efs" placeholder="🔍 계약물건·담당자 검색..." value="'+G.efSearch+'">'+
   '<button class="btn-p" id="efadd">＋ 기타수수료 등록</button>'+
   (u.role==="admin"?'<button class="btn-p" id="ef_save" style="font-size:11px;background:linear-gradient(135deg,#27ae60,#229954)">💾 저장</button>':'')+
@@ -1437,6 +1457,125 @@ function efModalHTML(){
     '</div>'+
     '<div class="modal-foot"><button class="btn-s" id="efclose2">닫기</button><button class="btn-p" id="efsave">💾 저장</button></div>'+
   '</div></div>';
+}
+
+// ====================== 메모 (관리자 전용) ======================
+var MEMOS=[],_memoLoaded=false,_memoLoading=false,_memoFail=false,_memoEditId=null,_memoDraft=null;
+function memoEsc(x){return String(x==null?"":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function memoFmt(ts){
+  var d=new Date(ts);if(isNaN(d))return "";
+  var z=function(n){return String(n).padStart(2,"0");};
+  return d.getFullYear()+"."+z(d.getMonth()+1)+"."+z(d.getDate())+" "+z(d.getHours())+":"+z(d.getMinutes());
+}
+function memoReset(){MEMOS=[];_memoLoaded=false;_memoLoading=false;_memoFail=false;_memoEditId=null;_memoDraft=null;}
+function memoLoad(){
+  if(!G.user||G.user.role!=="admin")return;
+  if(_memoLoading||_memoLoaded||_memoFail)return;
+  _memoLoading=true;
+  var n=0;
+  (function go(){
+    if(!window.fbLoadMemos){
+      if(++n>100){_memoLoading=false;_memoFail=true;if(G.tab==="memo")R();return;}
+      setTimeout(go,100);return;
+    }
+    window.fbLoadMemos().then(function(list){
+      _memoLoading=false;
+      if(list===null){_memoFail=true;}
+      else{MEMOS=Array.isArray(list)?list:[];_memoLoaded=true;_memoFail=false;}
+      if(G.tab==="memo"&&G.user&&G.user.role==="admin")R();
+    });
+  })();
+}
+function memoPersist(){
+  var p=window.fbSaveMemos?window.fbSaveMemos(MEMOS):Promise.resolve(false);
+  p.then(function(ok){if(!ok)alert("⚠ 서버 저장에 실패했습니다. 인터넷 연결을 확인하고 다시 저장해 주세요.\n(새로고침하면 방금 내용이 사라질 수 있습니다)");});
+}
+function memoHTML(){
+  if(!G.user||G.user.role!=="admin")return "";
+  if(_memoFail)return '<div class="card" style="padding:40px;text-align:center;color:#888"><div style="font-size:13px;margin-bottom:12px">⚠ 메모를 서버에서 불러오지 못했습니다.</div><button class="btn-p" id="memo_retry">다시 불러오기</button></div>';
+  if(!_memoLoaded)return '<div class="card" style="padding:40px;text-align:center;color:#aaa;font-size:13px">⏳ 메모 불러오는 중...</div>';
+  var ed=_memoEditId?MEMOS.find(function(m){return m.id===_memoEditId;}):null;
+  if(_memoEditId&&!ed)_memoEditId=null;
+  var dr=_memoDraft||(ed?{t:ed.title||"",b:ed.body||"",i:!!ed.imp}:{t:"",b:"",i:false});
+  var list=MEMOS.slice().sort(function(a,b){return (b.imp?1:0)-(a.imp?1:0)||(b.upd||0)-(a.upd||0);});
+  var cards=list.length===0
+    ?'<div style="padding:40px;text-align:center;color:#ccc;font-size:13px">등록된 메모가 없습니다. 위에서 첫 메모를 작성해 보세요.</div>'
+    :list.map(function(m){
+      var q=memoEsc(((m.title||"")+" "+(m.body||"")).toLowerCase());
+      var editing=(m.id===_memoEditId);
+      return '<div class="memo-card" data-q="'+q+'" style="border-left:4px solid '+(m.imp?"#e74c3c":"#cfd8dc")+';background:'+(editing?"#fff8e1":(m.imp?"#fff5f5":"#fff"))+';border-radius:10px;box-shadow:0 1px 6px rgba(0,0,0,.07);padding:12px 14px;margin-bottom:10px">'+
+        '<div style="display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap">'+
+          '<div style="flex:1;min-width:0;font-size:14px;font-weight:800;color:#222;word-break:break-word">'+(m.imp?'⭐ ':'')+(memoEsc(m.title)||'<span style="color:#bbb;font-weight:600">(제목 없음)</span>')+'</div>'+
+          '<div style="font-size:11px;color:#999;white-space:nowrap">'+memoFmt(m.upd||m.cre)+(m.cre&&m.upd&&m.upd-m.cre>60000?' (수정)':'')+'</div>'+
+        '</div>'+
+        (m.body?'<div style="margin-top:6px;font-size:13px;line-height:1.6;color:#444;white-space:pre-wrap;word-break:break-word">'+memoEsc(m.body)+'</div>':'')+
+        '<div style="display:flex;gap:6px;margin-top:9px">'+
+          '<button class="btn-s memo-edit" data-id="'+m.id+'" style="padding:4px 10px;font-size:11px">✏️ 수정</button>'+
+          '<button class="btn-s memo-imp" data-id="'+m.id+'" style="padding:4px 10px;font-size:11px">'+(m.imp?'☆ 중요 해제':'⭐ 중요')+'</button>'+
+          '<button class="btn-del memo-del" data-id="'+m.id+'">삭제</button>'+
+        '</div>'+
+      '</div>';
+    }).join("");
+  return '<div class="info-box" style="background:#fff3e0;border-color:#ffcc80;color:#e65100">🔒 관리자(본인)만 볼 수 있는 메모입니다. 직원 계정에는 이 탭이 보이지 않습니다.</div>'+
+    '<div class="card" style="padding:14px 16px;overflow:visible">'+
+      '<div style="font-size:13px;font-weight:800;margin-bottom:8px">'+(ed?'✏️ 메모 수정':'➕ 새 메모')+'</div>'+
+      '<input class="inp inp-full" id="memo_title" placeholder="제목 (예: 12월 정산 확인, 세무사 문의)" value="'+memoEsc(dr.t)+'" style="width:100%;box-sizing:border-box;margin-bottom:8px">'+
+      '<textarea class="inp inp-full" id="memo_body" rows="5" placeholder="중요 사항을 자유롭게 기록하세요..." style="width:100%;box-sizing:border-box;resize:vertical;line-height:1.5">'+memoEsc(dr.b)+'</textarea>'+
+      '<div style="display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap">'+
+        '<label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:#c0392b;font-weight:700"><input type="checkbox" id="memo_imp"'+(dr.i?' checked':'')+'> ⭐ 중요 (맨 위에 고정)</label>'+
+        '<div style="margin-left:auto;display:flex;gap:6px">'+
+          (ed?'<button class="btn-s" id="memo_cancel">취소</button>':'')+
+          '<button class="btn-p" id="memo_save" style="background:linear-gradient(135deg,#27ae60,#229954)">💾 '+(ed?'수정 저장':'저장')+'</button>'+
+        '</div>'+
+      '</div>'+
+    '</div>'+
+    '<div class="fbar"><input class="inp" style="flex:1;min-width:180px" id="memo_search" placeholder="🔍 메모 검색..."><span style="font-size:12px;color:#888;white-space:nowrap">총 '+MEMOS.length+'개</span></div>'+
+    '<div id="memo_list">'+cards+'</div>';
+}
+function bindMemo(){
+  if(!G.user||G.user.role!=="admin")return;
+  memoLoad();
+  if(g("memo_retry"))g("memo_retry").onclick=function(){_memoFail=false;memoLoad();R();};
+  if(!_memoLoaded||!g("memo_save"))return;
+  var cap=function(){_memoDraft={t:gv("memo_title"),b:gv("memo_body"),i:!!g("memo_imp").checked};};
+  g("memo_title").oninput=cap;g("memo_body").oninput=cap;g("memo_imp").onchange=cap;
+  if(g("memo_cancel"))g("memo_cancel").onclick=function(){_memoEditId=null;_memoDraft=null;R();};
+  g("memo_save").onclick=function(){
+    var t=gv("memo_title").trim(),b=gv("memo_body").trim();
+    if(!t&&!b){alert("제목이나 내용을 입력해 주세요.");return;}
+    var imp=!!g("memo_imp").checked,now=Date.now();
+    if(_memoEditId){
+      var eid=_memoEditId;
+      MEMOS=MEMOS.map(function(m){return m.id===eid?Object.assign({},m,{title:t,body:b,imp:imp,upd:now}):m;});
+    }else{
+      MEMOS.push({id:now,title:t,body:b,imp:imp,cre:now,upd:now});
+    }
+    _memoEditId=null;_memoDraft=null;
+    memoPersist();R();
+  };
+  g("memo_search").oninput=function(){
+    var q=this.value.toLowerCase().trim();
+    document.querySelectorAll(".memo-card").forEach(function(c){c.style.display=(!q||(c.dataset.q||"").indexOf(q)>=0)?"":"none";});
+  };
+  document.querySelectorAll(".memo-edit").forEach(function(btn){
+    btn.onclick=function(){_memoEditId=Number(this.dataset.id);_memoDraft=null;R();window.scrollTo(0,0);};
+  });
+  document.querySelectorAll(".memo-imp").forEach(function(btn){
+    btn.onclick=function(){
+      var id=Number(this.dataset.id);
+      MEMOS=MEMOS.map(function(m){return m.id===id?Object.assign({},m,{imp:!m.imp}):m;});
+      memoPersist();R();
+    };
+  });
+  document.querySelectorAll(".memo-del").forEach(function(btn){
+    btn.onclick=function(){
+      var id=Number(this.dataset.id);
+      if(!confirm("이 메모를 삭제할까요? 되돌릴 수 없습니다."))return;
+      MEMOS=MEMOS.filter(function(m){return m.id!==id;});
+      if(_memoEditId===id){_memoEditId=null;_memoDraft=null;}
+      memoPersist();R();
+    };
+  });
 }
 
 // ====================== 급여정산 ======================
@@ -2211,6 +2350,7 @@ function toggleIncHide(i){G.salHideInc[i]=!G.salHideInc[i];R();}
 function bindMain(){
   if(g("logout-btn"))g("logout-btn").onclick=function(){G.user=null;try{localStorage.removeItem("gg_login_id");}catch(e){}accessCleanup();ddReset();_history=[];R();};
   if(g("access-btn")){g("access-btn").onclick=openAccessAdmin;_applyAccessBadge();_startAdminAccessPoll();}
+  if(G.user&&G.user.role==="admin")memoLoad();
   if(g("backup-btn"))g("backup-btn").onclick=exportFullBackup;
   if(g("excel-btn"))g("excel-btn").onclick=exportFullExcel;
   if(g("restore-btn"))g("restore-btn").onclick=function(){var f=g("restore-file");if(f)f.click();};
@@ -2234,6 +2374,7 @@ function bindMain(){
   if(G.tab==="contracts")bindContracts();
   else if(G.tab==="extrafees")bindExtraFees();
   else if(G.tab==="salary")bindSalary();
+  else if(G.tab==="memo")bindMemo();
   else bindMonthly();
   if(G.cModal)bindContractModal();
   if(G.efModal)bindEfModal();
@@ -2337,6 +2478,7 @@ function bindExtraFees(){
   document.querySelectorAll(".ef-goto-sal").forEach(function(b){
     b.onclick=function(ev){
       ev.stopPropagation();
+      if(!G.user||G.user.role!=="admin")return;
       var m=this.dataset.month;
       if(SAL.month!==m){
         saveSAL();
@@ -2584,6 +2726,7 @@ function gatherBackupData(){
     _date:new Date().toISOString(),
     contracts:CONTRACTS,
     extrafees:EXTRAFEES,
+    memos:_memoLoaded?MEMOS:undefined,
     monthly:MONTHLY,
     monthlyEdits:MONTHLY_EDITS,
     salary:salaryAll
@@ -2602,6 +2745,7 @@ function applyBackupData(data){
   if(!confirm("백업 파일("+(data._date?data._date.slice(0,10):"")+")로 현재 데이터를 덮어씁니다. 계속할까요?"))return;
   if(data.contracts){CONTRACTS=data.contracts;if(window.fbSaveContracts)window.fbSaveContracts(CONTRACTS);}
   if(data.extrafees){EXTRAFEES=data.extrafees;if(window.fbSaveExtraFees)window.fbSaveExtraFees(EXTRAFEES);}
+  if(Array.isArray(data.memos)){MEMOS=data.memos;_memoLoaded=true;_memoFail=false;if(window.fbSaveMemos)window.fbSaveMemos(MEMOS);}
   if(data.monthly){
     Object.keys(data.monthly).forEach(function(k){MONTHLY[k]=data.monthly[k];});
     try{localStorage.setItem("gg_monthly_extra",JSON.stringify(MONTHLY));}catch(e){}
@@ -2902,6 +3046,7 @@ function _startAccessWatch(approvedUntil){
   },20000);
 }
 function accessCleanup(){
+  memoReset();
   _gateSeq++;
   if(_accessWatchTimer){clearInterval(_accessWatchTimer);_accessWatchTimer=null;}
   if(_adminAccessTimer){clearInterval(_adminAccessTimer);_adminAccessTimer=null;}
