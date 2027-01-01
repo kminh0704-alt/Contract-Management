@@ -899,7 +899,7 @@ function loadSAL(month){
     if(sp){window._savedIncPct=JSON.parse(sp);}
   }catch(e){}
 })();
-var G={user:null,tab:"contracts",cModal:false,cEdit:null,cSearch:"",
+var G={user:null,tab:(function(){try{var t=localStorage.getItem("gg_last_tab");return ["contracts","extrafees","salary","monthly","memo"].indexOf(t)>=0?t:"contracts";}catch(e){return "contracts";}})(),cModal:false,cEdit:null,cSearch:"",
   efSearch:"",efModal:false,efEdit:null,
   salHideProfit:false,salHideInc:{},salIncPct:{},
   mMonth:(function(){try{return localStorage.getItem("gg_last_mmonth")||"26-5";}catch(e){return "26-5";}})(),uploadMsg:"",
@@ -1238,6 +1238,7 @@ function R(){
   _monAutoCache={};
   var app=g("app");if(!app)return;
   if(!G.user){app.innerHTML=loginHTML();bindLogin();return;}
+  try{localStorage.setItem("gg_last_tab",G.tab);}catch(e){} // 새로고침해도 보던 탭 유지
   var modal="";
   if(G.tab==="contracts"&&G.cModal)modal=contractModalHTML();
   else if(G.tab==="extrafees"&&G.efModal)modal=efModalHTML();
