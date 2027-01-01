@@ -1874,7 +1874,7 @@ function monthlyHTML(){
   function makeRow(it,idx,delBtn){
     var ca=getMA(sel,it.sub,it.name,it.amt||0);
     var autoFilled=MONTHLY_EDITS[sel+"__"+it.sub+"__"+it.name]===undefined&&!it.amt&&ca>0;
-    var redStyle=ca===0?"color:#ccc":(autoFilled?"color:#2563eb":"");
+    var redStyle=ca===0?"color:#ccc":"";
     return '<tr class="mnth-tr">'+
       '<td class="mnth-td-name">'+
         (delBtn&&isA?
