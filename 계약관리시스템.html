@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
-<title>광교이편한세상 계약관리시스템 (27.1.1b)</title>
+<title>광교이편한세상 계약관리시스템 (27.1.1c)</title>
 <!-- ★ 휴대폰 홈 화면에 추가하면 앱처럼 보이도록 -->
 <link rel="manifest" href="manifest-v2.json">
 <meta name="theme-color" content="#1a1a2e">
@@ -1680,8 +1680,8 @@ function salaryHTML(){
       (isA?ni('sal_rr',d.rr,120):'<span style="'+valStyle+'">₩'+W(d.rr)+'</span>')+
     '</div>'+
     '<div style="'+rowStyle+'"><span>기타 수수료</span>'+
-      '<div style="display:flex;align-items:center;gap:6px;flex:1;justify-content:flex-end">'+
-        (isA?'<input id="sal_ro_memo" placeholder="내용 입력..." value="'+(d.ro_memo||"")+'" style="flex:1;max-width:160px;border:1px solid #d0d0d0;border-radius:5px;font-size:11px;padding:3px 6px;color:#555">':
+      '<div style="display:flex;align-items:center;gap:6px;flex:1;justify-content:flex-end;flex-wrap:wrap">'+
+        (isA?'<input id="sal_ro_memo" placeholder="내용 입력..." value="'+(d.ro_memo||"").replace(/"/g,"&quot;")+'" style="flex:1 1 320px;min-width:200px;max-width:none;border:1px solid #d0d0d0;border-radius:5px;font-size:11px;padding:3px 6px;color:#555">':
           (d.ro_memo?'<span style="font-size:11px;color:#888">'+d.ro_memo+'</span>':''))+
         (isA?ni('sal_ro',d.ro,100):'<span style="'+valStyle+'">₩'+W(d.ro)+'</span>')+
       '</div>'+
