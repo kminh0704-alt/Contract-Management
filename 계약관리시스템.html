@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
-<title>광교이편한세상 계약관리시스템</title>
+<title>광교이편한세상 계약관리시스템 (27.1.1)</title>
 <!-- ★ 휴대폰 홈 화면에 추가하면 앱처럼 보이도록 -->
 <link rel="manifest" href="manifest-v2.json">
 <meta name="theme-color" content="#1a1a2e">
@@ -2285,11 +2285,12 @@ function applyMatchRules(withdrawals, resetUnmatched){
 
   // ★ 기타 항목 '신고금액' 4개: 상대방 키워드로 거래를 찾고, 월세는 정해진 금액과 같은 건 / 컨설팅 보수료는 그 외 금액 건
   var SINGO={
-    "김민학 하이스트 월세 신고금액":          {kw:"(주)하이스트", rent:true,  rentAmt:2200000},
-    "이유진 하이스트 월세 신고금액":          {kw:"이유진(광교", rent:true,  rentAmt:1000000},
-    "김민학 하이스트 컨설팅 보수료 신고금액": {kw:"(주)하이스트", alt:"김민학", rent:false, rentAmt:2200000},
+    "김민학 하이스트 월세 신고금액":          {kw:"(주)하이스트", alt:"김민학", rent:true,  rentAmt:2200000, skip:[]},
+    "이유진 하이스트 월세 신고금액":          {kw:"이유진(광교", alt:"이유진", rent:true,  rentAmt:1000000, skip:[1500000]},
+    "김민학 하이스트 컨설팅 보수료 신고금액": {kw:"(주)하이스트", alt:"김민학", rent:false, rentAmt:2200000, skip:[]},
     "이유진 컨설팅 보수료 신고금액":          {kw:"이유진(광교", alt:"이유진", rent:false, rentAmt:1000000, skip:[1000000,1500000]}
   };
+  var singoDone={};
   function singoUnmatched(item){
     if(resetUnmatched){
       if(monKeyNum(monthKey)>=monKeyNum(MON_AUTOFILL_FROM)) delete MONTHLY_EDITS[monthKey+"__"+item.sub+"__"+item.name];
@@ -2297,38 +2298,54 @@ function applyMatchRules(withdrawals, resetUnmatched){
     }
     unmatched.push(item.name);
   }
-  [true,false].forEach(function(isRent){
-    itemList.forEach(function(item){
-      var c=SINGO[item.name];
-      if(!c||c.rent!==isRent) return;
-      var hit=-1;
-      // 1순위(컨설팅 보수료만): 거래기록에 '컨설팅'이 적힌 거래 중 상대방(또는 이름)이 맞는 가장 큰 금액
-      if(!isRent){
-        for(var j=0;j<withdrawals.length;j++){
-          if(usedIdx[j]) continue;
-          var wj=withdrawals[j];
-          var dj=(wj.desc+"|"+wj.content).toLowerCase();
-          if(dj.indexOf("컨설팅")<0) continue;
-          if(!(kwMatch(c.kw,dj)||dj.indexOf(c.alt)>=0)) continue;
-          if(hit<0||wj.amt>withdrawals[hit].amt) hit=j;
-        }
-      }
-      // 2순위(기존 기준): 상대방 키워드 + 금액으로 구분
-      if(hit<0) for(var i=0;i<withdrawals.length;i++){
-        if(usedIdx[i]) continue;
-        var w=withdrawals[i];
-        var descAll=(w.desc+"|"+w.content).toLowerCase();
-        if(!kwMatch(c.kw,descAll)) continue;
-        if(isRent){ if(w.amt===c.rentAmt){hit=i;break;} }
-        else if(w.amt!==c.rentAmt && !(c.skip&&c.skip.indexOf(w.amt)>=0) && (hit<0 || w.amt>withdrawals[hit].amt)) hit=i; // 컨설팅 보수료: 후보 중 가장 큰 금액
-      }
-      if(hit>=0){
-        usedIdx[hit]=true;
-        setMA(monthKey,item.sub,item.name,withdrawals[hit].amt);
-        matched.push({name:item.name,amt:withdrawals[hit].amt,desc:withdrawals[hit].desc||withdrawals[hit].content});
-      } else singoUnmatched(item);
-    });
+  function singoApply(item,idx){
+    usedIdx[idx]=true; singoDone[item.name]=true;
+    setMA(monthKey,item.sub,item.name,withdrawals[idx].amt);
+    matched.push({name:item.name,amt:withdrawals[idx].amt,desc:withdrawals[idx].desc||withdrawals[idx].content});
+  }
+  function singoText(i){return (withdrawals[i].desc+"|"+withdrawals[i].content).toLowerCase();}
+  // 1단계: 거래기록에 '컨설팅'이 적힌 거래(상대방/이름이 맞는 것 중 가장 큰 금액) → 컨설팅 보수료
+  itemList.forEach(function(item){
+    var c=SINGO[item.name]; if(!c||c.rent) return;
+    var hit=-1;
+    for(var j=0;j<withdrawals.length;j++){
+      if(usedIdx[j]) continue;
+      var dj=singoText(j);
+      if(dj.indexOf("컨설팅")<0) continue;
+      if(!(kwMatch(c.kw,dj)||dj.indexOf(c.alt)>=0)) continue;
+      if(hit<0||withdrawals[j].amt>withdrawals[hit].amt) hit=j;
+    }
+    if(hit>=0) singoApply(item,hit);
   });
+  // 2단계: 월세 → 같은 상대방의 '컨설팅' 표시 없는 거래 중 실제 입금 금액(기준 월세 금액에 가장 가까운 것, 0.5~1.4배 범위)
+  itemList.forEach(function(item){
+    var c=SINGO[item.name]; if(!c||!c.rent) return;
+    var hit=-1,best=Infinity;
+    for(var i=0;i<withdrawals.length;i++){
+      if(usedIdx[i]) continue;
+      var d=singoText(i);
+      if(d.indexOf("컨설팅")>=0||!kwMatch(c.kw,d)) continue;
+      var a=withdrawals[i].amt;
+      if(c.skip.indexOf(a)>=0) continue;
+      if(a<c.rentAmt*0.5||a>c.rentAmt*1.4) continue;
+      var diff=Math.abs(a-c.rentAmt);
+      if(diff<best){best=diff;hit=i;}
+    }
+    if(hit>=0) singoApply(item,hit);
+  });
+  // 3단계: '컨설팅' 표시가 없는 경우의 컨설팅 보수료 → 같은 상대방 거래 중 남은 가장 큰 금액
+  itemList.forEach(function(item){
+    var c=SINGO[item.name]; if(!c||c.rent||singoDone[item.name]) return;
+    var hit=-1;
+    for(var i=0;i<withdrawals.length;i++){
+      if(usedIdx[i]) continue;
+      if(!kwMatch(c.kw,singoText(i))) continue;
+      if(c.skip.indexOf(withdrawals[i].amt)>=0) continue;
+      if(hit<0||withdrawals[i].amt>withdrawals[hit].amt) hit=i;
+    }
+    if(hit>=0) singoApply(item,hit);
+  });
+  itemList.forEach(function(item){ if(SINGO[item.name]&&!singoDone[item.name]) singoUnmatched(item); });
 
   itemList.forEach(function(item){
     // 고정 항목은 건드리지 않음
