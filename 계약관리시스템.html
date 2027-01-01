@@ -946,8 +946,30 @@ function saveMonthlyEdits(){
   // Firestore 동기화
   if(window.fbSaveMonthly) window.fbSaveMonthly(MONTHLY_EDITS);
 }
-function getMA(m,s,n,o){var k=m+"__"+s+"__"+n;return MONTHLY_EDITS[k]!==undefined?MONTHLY_EDITS[k]:o;}
-function setMA(m,s,n,v){MONTHLY_EDITS[m+"__"+s+"__"+n]=v;saveMonthlyEdits();}
+// ★ 매달 고정 금액 자동 입력: 직접 입력한 값이 없고 기본 금액도 0인 항목은,
+//   직전 2개월(그 항목이 있던 달)의 금액이 같고 0보다 크면 그 금액을 자동으로 사용한다.
+//   (직접 입력한 값 — 0 포함 — 이 있으면 항상 그 값이 우선. MON_AUTOFILL_FROM 이전 달은 바꾸지 않음)
+var MON_AUTOFILL_FROM="26-12";
+var _monAutoCache={};
+function monKeyNum(k){var p=String(k).split("-");return (parseInt(p[0],10)||0)*100+(parseInt(p[1],10)||0);}
+function monFixedAmt(m,s,n){
+  var ck=m+"__"+s+"__"+n;
+  if(_monAutoCache[ck]!==undefined)return _monAutoCache[ck];
+  var res=0;
+  if(monKeyNum(m)>=monKeyNum(MON_AUTOFILL_FROM)){
+    var keys=Object.keys(MONTHLY).filter(function(k){return monKeyNum(k)<monKeyNum(m);}).sort(function(a,b){return monKeyNum(b)-monKeyNum(a);});
+    var vals=[];
+    for(var i=0;i<keys.length&&vals.length<2;i++){
+      var it=(MONTHLY[keys[i]]||[]).find(function(x){return x.sub===s&&x.name===n;});
+      if(it)vals.push(getMA(keys[i],s,n,it.amt||0));
+    }
+    if(vals.length===2&&vals[0]>0&&vals[0]===vals[1])res=vals[0];
+  }
+  _monAutoCache[ck]=res;
+  return res;
+}
+function getMA(m,s,n,o){var k=m+"__"+s+"__"+n;if(MONTHLY_EDITS[k]!==undefined)return MONTHLY_EDITS[k];return o?o:monFixedAmt(m,s,n);}
+function setMA(m,s,n,v){MONTHLY_EDITS[m+"__"+s+"__"+n]=v;_monAutoCache={};saveMonthlyEdits();}
 
 // ====================== Undo ======================
 var SAL_HISTORY=[];var MON_HISTORY=[];var MAX_UNDO=20;
@@ -1213,6 +1235,7 @@ function gv(id){return g(id)?g(id).value:"";}
 
 // ====================== 렌더 ======================
 function R(){
+  _monAutoCache={};
   var app=g("app");if(!app)return;
   if(!G.user){app.innerHTML=loginHTML();bindLogin();return;}
   var modal="";
@@ -1811,7 +1834,7 @@ function salaryHTML(){
 // ====================== 매달납부 ======================
 function monthlyHTML(){
   var u=G.user,isA=u.role==="admin";
-  var months=Object.keys(MONTHLY).sort(function(a,b){return a>b?-1:1;});
+  var months=Object.keys(MONTHLY).sort(function(a,b){return monKeyNum(b)-monKeyNum(a);});
   var sel=G.mMonth,items=MONTHLY[sel]||[];
 
   // ★ 왼쪽(사무실 주요 지출) vs 오른쪽(정육/고정 기타)
@@ -1850,7 +1873,8 @@ function monthlyHTML(){
   // 행 생성 헬퍼
   function makeRow(it,idx,delBtn){
     var ca=getMA(sel,it.sub,it.name,it.amt||0);
-    var redStyle=ca===0?"color:#ccc":"";
+    var autoFilled=MONTHLY_EDITS[sel+"__"+it.sub+"__"+it.name]===undefined&&!it.amt&&ca>0;
+    var redStyle=ca===0?"color:#ccc":(autoFilled?"color:#2563eb":"");
     return '<tr class="mnth-tr">'+
       '<td class="mnth-td-name">'+
         (delBtn&&isA?
@@ -1863,7 +1887,7 @@ function monthlyHTML(){
       '<td class="mnth-td-amt">'+
         '<div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">'+
           (isA?
-            '<input class="mnth-inp num-inp" type="text" inputmode="numeric" value="'+numFmt(ca)+'" data-sel="'+sel+'" data-sub="'+it.sub+'" data-name="'+it.name+'" style="'+redStyle+'">':
+            '<input class="mnth-inp num-inp" type="text" inputmode="numeric" value="'+numFmt(ca)+'" data-sel="'+sel+'" data-sub="'+it.sub+'" data-name="'+it.name+'" style="'+redStyle+'"'+(autoFilled?' title="자동 입력 (직전 달과 동일). 수정하면 그 값으로 고정됩니다."':'')+'>':
             '<span style="font-weight:700;'+redStyle+'">'+W(ca)+'</span>')+
           (delBtn&&isA?'<button class="mright-del" data-idx="'+idx+'" type="button" style="border:none;background:none;color:#bbb;cursor:pointer;font-size:13px;padding:0 2px">✕</button>':'')+
         '</div>'+
@@ -2269,7 +2293,11 @@ function applyMatchRules(withdrawals, resetUnmatched){
       setMA(monthKey, item.sub, item.name, r.found.amt);
       matched.push({name:item.name, amt:r.found.amt, desc:r.found.desc||r.found.content});
     } else {
-      if(resetUnmatched) setMA(monthKey, item.sub, item.name, 0);
+      if(resetUnmatched){
+        // 자동 입력 대상 달: 직접 입력값을 비워서 고정 금액(정수기·협회비 등)이 자동 입력되게 함
+        if(monKeyNum(monthKey)>=monKeyNum(MON_AUTOFILL_FROM)) delete MONTHLY_EDITS[monthKey+"__"+item.sub+"__"+item.name];
+        else setMA(monthKey, item.sub, item.name, 0);
+      }
       unmatched.push(item.name);
     }
   });
@@ -2586,7 +2614,39 @@ function bindSalary(){
   });
 }
 
+function monAutofillMigrate(){
+  if(!window.fbLoaded)return false;
+  if(MONTHLY_EDITS["__autofill_mig1"])return false;
+  var changed=false;
+  Object.keys(MONTHLY_EDITS).filter(function(k){return MONTHLY_EDITS[k]===0&&k.split("__").length===3;})
+    .sort(function(a,b){return monKeyNum(a.split("__")[0])-monKeyNum(b.split("__")[0]);})
+    .forEach(function(k){
+      var p=k.split("__");
+      if(monKeyNum(p[0])<monKeyNum(MON_AUTOFILL_FROM))return;
+      var it=(MONTHLY[p[0]]||[]).find(function(x){return x.sub===p[1]&&x.name===p[2];});
+      if(!it||it.amt)return;
+      delete MONTHLY_EDITS[k];_monAutoCache={};
+      if(monFixedAmt(p[0],p[1],p[2])>0)changed=true;else MONTHLY_EDITS[k]=0;
+    });
+  _monAutoCache={};
+  MONTHLY_EDITS["__autofill_mig1"]=1;
+  saveMonthlyEdits();
+  return changed;
+}
+function ensureCurrentMonth(){
+  if(!G.user||G.user.role!=="admin"||!window.fbLoaded)return false;
+  var d=new Date(),key=String(d.getFullYear()).slice(2)+"-"+(d.getMonth()+1);
+  if(MONTHLY[key])return false;
+  var latest=Object.keys(MONTHLY).sort(function(a,b){return monKeyNum(b)-monKeyNum(a);})[0];
+  if(!latest||monKeyNum(key)<=monKeyNum(latest))return false;
+  MONTHLY[key]=MONTHLY[latest].map(function(it){return {cat:it.cat,sub:it.sub,name:it.name,amt:0};});
+  try{localStorage.setItem("gg_monthly_extra",JSON.stringify(MONTHLY));}catch(e){}
+  if(window.fbSaveMonthlyStructure)window.fbSaveMonthlyStructure(MONTHLY);
+  return true;
+}
 function bindMonthly(){
+  if(ensureCurrentMonth()){R();return;}
+  if(G.user&&G.user.role==="admin"&&monAutofillMigrate()){R();return;}
   if(g("mmonth"))g("mmonth").onchange=function(){G.mMonth=this.value;G.uploadMsg="";try{localStorage.setItem("gg_last_mmonth",this.value);}catch(e){}R();};
 
   // ★ 새 월 직접 입력
@@ -2598,7 +2658,7 @@ function bindMonthly(){
     var yr=m[1].length===4?m[1].slice(2):m[1];
     var key=yr+"-"+String(Number(m[2]));
     if(!MONTHLY[key]){
-      var latest=Object.keys(MONTHLY).sort(function(a,b){return a>b?-1:1;})[0];
+      var latest=Object.keys(MONTHLY).sort(function(a,b){return monKeyNum(b)-monKeyNum(a);})[0];
       MONTHLY[key]=latest&&MONTHLY[latest]?
         MONTHLY[latest].map(function(it){return {cat:it.cat,sub:it.sub,name:it.name,amt:0};}):[];
       try{localStorage.setItem("gg_monthly_extra", JSON.stringify(MONTHLY));}catch(e){}
