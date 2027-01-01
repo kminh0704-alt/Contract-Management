@@ -2282,11 +2282,46 @@ function applyMatchRules(withdrawals, resetUnmatched){
   // ★ 고정 항목 - 거래내역으로 절대 변경하지 않음 (항상 현재 값을 그대로 유지)
   var FIXED_NAMES=["102호 월세","102호 월세-현금부분","103호 뒤 사무실 월세","이유진 하이스트 월세","김민학 하이스트 월세"];
 
+  // ★ 기타 항목 '신고금액' 4개: 상대방 키워드로 거래를 찾고, 월세는 정해진 금액과 같은 건 / 컨설팅 보수료는 그 외 금액 건
+  var SINGO={
+    "김민학 하이스트 월세 신고금액":          {kw:"(주)하이스트", rent:true,  rentAmt:2200000},
+    "이유진 하이스트 월세 신고금액":          {kw:"이유진(광교", rent:true,  rentAmt:1000000},
+    "김민학 하이스트 컨설팅 보수료 신고금액": {kw:"(주)하이스트", rent:false, rentAmt:2200000},
+    "이유진 컨설팅 보수료 신고금액":          {kw:"이유진(광교", rent:false, rentAmt:1000000}
+  };
+  function singoUnmatched(item){
+    if(resetUnmatched){
+      if(monKeyNum(monthKey)>=monKeyNum(MON_AUTOFILL_FROM)) delete MONTHLY_EDITS[monthKey+"__"+item.sub+"__"+item.name];
+      else setMA(monthKey, item.sub, item.name, 0);
+    }
+    unmatched.push(item.name);
+  }
+  [true,false].forEach(function(isRent){
+    itemList.forEach(function(item){
+      var c=SINGO[item.name];
+      if(!c||c.rent!==isRent) return;
+      var hit=-1;
+      for(var i=0;i<withdrawals.length;i++){
+        if(usedIdx[i]) continue;
+        var w=withdrawals[i];
+        var descAll=(w.desc+"|"+w.content).toLowerCase();
+        if(!kwMatch(c.kw,descAll)) continue;
+        if(isRent?(w.amt===c.rentAmt):(w.amt!==c.rentAmt)){hit=i;break;}
+      }
+      if(hit>=0){
+        usedIdx[hit]=true;
+        setMA(monthKey,item.sub,item.name,withdrawals[hit].amt);
+        matched.push({name:item.name,amt:withdrawals[hit].amt,desc:withdrawals[hit].desc||withdrawals[hit].content});
+      } else singoUnmatched(item);
+    });
+  });
+
   itemList.forEach(function(item){
     // 고정 항목은 건드리지 않음
     if(FIXED_NAMES.some(function(n){return item.name===n;})){
       return; // skip
     }
+    if(SINGO[item.name]) return; // 위에서 처리함
     var r = matchItem(item.name, item.sub, item.baseAmt);
     if(r.found){
       usedIdx[r.foundIdx] = true;
