@@ -2287,7 +2287,7 @@ function applyMatchRules(withdrawals, resetUnmatched){
     "김민학 하이스트 월세 신고금액":          {kw:"(주)하이스트", rent:true,  rentAmt:2200000},
     "이유진 하이스트 월세 신고금액":          {kw:"이유진(광교", rent:true,  rentAmt:1000000},
     "김민학 하이스트 컨설팅 보수료 신고금액": {kw:"(주)하이스트", rent:false, rentAmt:2200000},
-    "이유진 컨설팅 보수료 신고금액":          {kw:"이유진(광교", rent:false, rentAmt:1000000}
+    "이유진 컨설팅 보수료 신고금액":          {kw:"이유진(광교", rent:false, rentAmt:1000000, skip:[1000000,1500000]}
   };
   function singoUnmatched(item){
     if(resetUnmatched){
@@ -2307,7 +2307,7 @@ function applyMatchRules(withdrawals, resetUnmatched){
         var descAll=(w.desc+"|"+w.content).toLowerCase();
         if(!kwMatch(c.kw,descAll)) continue;
         if(isRent){ if(w.amt===c.rentAmt){hit=i;break;} }
-        else if(w.amt!==c.rentAmt && (hit<0 || w.amt>withdrawals[hit].amt)) hit=i; // 컨설팅 보수료: 후보 중 가장 큰 금액
+        else if(w.amt!==c.rentAmt && !(c.skip&&c.skip.indexOf(w.amt)>=0) && (hit<0 || w.amt>withdrawals[hit].amt)) hit=i; // 컨설팅 보수료: 후보 중 가장 큰 금액
       }
       if(hit>=0){
         usedIdx[hit]=true;
