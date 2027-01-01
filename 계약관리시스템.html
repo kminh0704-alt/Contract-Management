@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
-<title>광교이편한세상 계약관리시스템 (27.1.1)</title>
+<title>광교이편한세상 계약관리시스템 (27.1.1b)</title>
 <!-- ★ 휴대폰 홈 화면에 추가하면 앱처럼 보이도록 -->
 <link rel="manifest" href="manifest-v2.json">
 <meta name="theme-color" content="#1a1a2e">
@@ -2149,6 +2149,35 @@ function parseRowsToMonthly(rows, filename, resetUnmatched){
   }
   applyMatchRules(withdrawals, resetUnmatched);
 }
+// 급여정산 해당 월의 광고비(ea)/배달·식비(ed)만 갱신 (값이 null이면 그대로 둠). 다른 항목은 건드리지 않음
+function salWriteExtra(salMonth, ad, food){
+  function merge(base){
+    base=base||{month:salMonth};
+    if(ad!==null) base.ea=ad;
+    if(food!==null) base.ed=food;
+    return base;
+  }
+  if(SAL.month===salMonth){
+    if(ad!==null) SAL.ea=ad;
+    if(food!==null) SAL.ed=food;
+    saveSAL();
+    return;
+  }
+  var localSal=null,localPct={};
+  try{var a=localStorage.getItem(salKey(salMonth));if(a)localSal=JSON.parse(a);}catch(e){}
+  try{var b=localStorage.getItem(salPctKey(salMonth));if(b)localPct=JSON.parse(b);}catch(e){}
+  function commit(sal,pct){
+    sal=merge(sal);
+    try{localStorage.setItem(salKey(salMonth),JSON.stringify(sal));}catch(e){}
+    if(window.fbSaveSalary) window.fbSaveSalary(salMonth,sal,pct||{});
+  }
+  if(window.fbLoadSalary){
+    window.fbLoadSalary(salMonth).then(function(remote){
+      if(remote&&remote.sal) commit(remote.sal,remote.pct||localPct);
+      else commit(localSal,localPct);
+    }).catch(function(){commit(localSal,localPct);});
+  } else commit(localSal,localPct);
+}
 function applyMatchRules(withdrawals, resetUnmatched){
   if(resetUnmatched===undefined) resetUnmatched=true; // 기본값: 기존 동작 유지
   monSnapshot(); // 업로드 전 스냅샷
@@ -2159,6 +2188,23 @@ function applyMatchRules(withdrawals, resetUnmatched){
   var monthKey = G.mMonth;
   var matched = [], unmatched = [];
   var usedIdx = {};
+
+  // ★ 급여정산 '광고비'·'배달·식비' 자동 합산: KG이니시스-빌링1 → 광고비 / (주)우아한형제들 → 배달·식비
+  //   (그 달 거래를 모두 더해서 해당 월 급여정산에 반영. 다른 항목이 가로채지 않도록 먼저 사용 처리)
+  var salExtraMsg="";
+  (function(){
+    var adSum=0,adCnt=0,foodSum=0,foodCnt=0;
+    for(var q=0;q<withdrawals.length;q++){
+      var tq=(withdrawals[q].desc+"|"+withdrawals[q].content).toLowerCase();
+      if(tq.indexOf("kg이니시스-빌링1")>=0){adSum+=withdrawals[q].amt;adCnt++;usedIdx[q]=true;}
+      else if(tq.indexOf("우아한형제들")>=0){foodSum+=withdrawals[q].amt;foodCnt++;usedIdx[q]=true;}
+    }
+    if(!adCnt&&!foodCnt) return;
+    var pp=String(monthKey).split("-");
+    var salMonth="20"+pp[0]+"-"+("0"+parseInt(pp[1],10)).slice(-2);
+    salWriteExtra(salMonth, adCnt?adSum:null, foodCnt?foodSum:null);
+    salExtraMsg=" [급여정산 "+salMonth+": "+(adCnt?"광고비 "+adSum.toLocaleString()+"("+adCnt+"건) ":"")+(foodCnt?"배달·식비 "+foodSum.toLocaleString()+"("+foodCnt+"건)":"")+"] ";
+  })();
 
   // ★ 항목명 → 거래 상대방 키워드 매핑 (소장님이 알려주신 규칙)
   // 출금/입금 내역 모두에서 찾음 (농협 desc=거래기록사항, content=거래내용)
@@ -2373,7 +2419,7 @@ function applyMatchRules(withdrawals, resetUnmatched){
   G.uploadMsg = "✅ " + matched.length + "개 자동 반영 / " + unmatchedLabel;
   R();
 
-  var msg = "✅ 거래내역 분석 완료! ";
+  var msg = "✅ 거래내역 분석 완료! "+salExtraMsg;
   msg += " [반영 " + matched.length + "개] ";
   matched.forEach(function(m){ msg += m.name + " (" + m.amt.toLocaleString() + ") "; });
   if(unmatched.length){
