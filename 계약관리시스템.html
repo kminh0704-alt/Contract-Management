@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
-<title>광교이편한세상 계약관리시스템 (27.1.1c)</title>
+<title>광교이편한세상 계약관리시스템 (27.1.1d)</title>
 <!-- ★ 휴대폰 홈 화면에 추가하면 앱처럼 보이도록 -->
 <link rel="manifest" href="manifest-v2.json">
 <meta name="theme-color" content="#1a1a2e">
@@ -900,7 +900,7 @@ function loadSAL(month){
   }catch(e){}
 })();
 var G={user:null,tab:(function(){try{var t=localStorage.getItem("gg_last_tab");return ["contracts","extrafees","salary","monthly","memo"].indexOf(t)>=0?t:"contracts";}catch(e){return "contracts";}})(),cModal:false,cEdit:null,cSearch:"",
-  efSearch:"",efModal:false,efEdit:null,
+  efSearch:"",efMonth:(function(){try{return localStorage.getItem("gg_ef_month")||"ALL";}catch(e){return "ALL";}})(),efModal:false,efEdit:null,
   salHideProfit:false,salHideInc:{},salIncPct:{},
   mMonth:(function(){try{return localStorage.getItem("gg_last_mmonth")||"26-5";}catch(e){return "26-5";}})(),uploadMsg:"",
 };
@@ -1430,7 +1430,14 @@ function contractModalHTML(){
 var EXTRAFEES=[];
 function extraFeesHTML(){
   var u=G.user;
+  var efMonths=[];
+  EXTRAFEES.forEach(function(e){if(e.month&&efMonths.indexOf(e.month)<0)efMonths.push(e.month);});
+  efMonths.sort().reverse();
+  if(G.efMonth&&G.efMonth!=="ALL"&&efMonths.indexOf(G.efMonth)<0)efMonths.push(G.efMonth); // 선택한 달에 항목이 없어져도 선택 유지
+  var efMonthSel='<select class="sel" id="efm" style="min-width:110px"><option value="ALL"'+((!G.efMonth||G.efMonth==="ALL")?" selected":"")+'>📅 전체 월</option>'+
+    efMonths.map(function(m){return '<option value="'+m+'"'+(G.efMonth===m?" selected":"")+'>'+m+'</option>';}).join("")+'</select>';
   var list=EXTRAFEES.filter(function(e){
+    if(G.efMonth&&G.efMonth!=="ALL"&&e.month!==G.efMonth)return false;
     if(!G.efSearch)return true;
     var q=G.efSearch.toLowerCase();
     return (e.prop&&e.prop.toLowerCase().indexOf(q)>=0)||(e.assignee&&e.assignee.toLowerCase().indexOf(q)>=0);
@@ -1451,12 +1458,12 @@ function extraFeesHTML(){
       '</tr>';
     }).join("");
   return '<div class="stat-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">'+
-    '<div class="scard" style="border-left-color:#8e44ad"><div class="sl">💵 건수</div><div class="sv">'+EXTRAFEES.length+'건</div></div>'+
+    '<div class="scard" style="border-left-color:#8e44ad"><div class="sl">💵 건수</div><div class="sv">'+list.length+'건</div></div>'+
     '<div class="scard" style="border-left-color:#e74c3c"><div class="sl">💰 필터 합계</div><div class="sv">₩'+W(total)+'</div></div>'+
     '<div class="scard" style="border-left-color:#27ae60"><div class="sl">💰 전체 합계</div><div class="sv">₩'+W(EXTRAFEES.reduce(function(s,e){return s+(e.amt||0);},0))+'</div></div>'+
   '</div>'+
   (u.role==="admin"?'<div class="info-box">🏷 적용월 클릭 → 급여정산 해당 월로 이동 (기타수수료 자동 합산 반영)</div>':'')+
-  '<div class="fbar"><input class="inp" style="flex:1;min-width:180px" id="efs" placeholder="🔍 계약물건·담당자 검색..." value="'+G.efSearch+'">'+
+  '<div class="fbar">'+efMonthSel+'<input class="inp" style="flex:1;min-width:180px" id="efs" placeholder="🔍 계약물건·담당자 검색..." value="'+G.efSearch+'">'+
   '<button class="btn-p" id="efadd">＋ 기타수수료 등록</button>'+
   (u.role==="admin"?'<button class="btn-p" id="ef_save" style="font-size:11px;background:linear-gradient(135deg,#27ae60,#229954)">💾 저장</button>':'')+
   (u.role==="admin"?'<button class="btn-s" id="efexport" style="font-size:11px">📥 CSV</button>':'')+
@@ -2607,6 +2614,7 @@ function bindContractModal(){
 }
 function bindExtraFees(){
   if(g("efs"))g("efs").oninput=function(){G.efSearch=this.value;R();};
+  if(g("efm"))g("efm").onchange=function(){G.efMonth=this.value;try{localStorage.setItem("gg_ef_month",this.value);}catch(e){}R();};
   if(g("efadd"))g("efadd").onclick=function(){G.efEdit=null;G.efModal=true;R();};
   if(g("efexport"))g("efexport").onclick=exportEfCSV;
   if(g("ef_save"))g("ef_save").onclick=function(){
