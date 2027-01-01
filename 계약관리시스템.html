@@ -2306,7 +2306,8 @@ function applyMatchRules(withdrawals, resetUnmatched){
         var w=withdrawals[i];
         var descAll=(w.desc+"|"+w.content).toLowerCase();
         if(!kwMatch(c.kw,descAll)) continue;
-        if(isRent?(w.amt===c.rentAmt):(w.amt!==c.rentAmt)){hit=i;break;}
+        if(isRent){ if(w.amt===c.rentAmt){hit=i;break;} }
+        else if(w.amt!==c.rentAmt && (hit<0 || w.amt>withdrawals[hit].amt)) hit=i; // 컨설팅 보수료: 후보 중 가장 큰 금액
       }
       if(hit>=0){
         usedIdx[hit]=true;
