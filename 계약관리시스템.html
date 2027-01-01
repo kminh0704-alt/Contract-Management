@@ -2286,8 +2286,8 @@ function applyMatchRules(withdrawals, resetUnmatched){
   var SINGO={
     "김민학 하이스트 월세 신고금액":          {kw:"(주)하이스트", rent:true,  rentAmt:2200000},
     "이유진 하이스트 월세 신고금액":          {kw:"이유진(광교", rent:true,  rentAmt:1000000},
-    "김민학 하이스트 컨설팅 보수료 신고금액": {kw:"(주)하이스트", rent:false, rentAmt:2200000},
-    "이유진 컨설팅 보수료 신고금액":          {kw:"이유진(광교", rent:false, rentAmt:1000000, skip:[1000000,1500000]}
+    "김민학 하이스트 컨설팅 보수료 신고금액": {kw:"(주)하이스트", alt:"김민학", rent:false, rentAmt:2200000},
+    "이유진 컨설팅 보수료 신고금액":          {kw:"이유진(광교", alt:"이유진", rent:false, rentAmt:1000000, skip:[1000000,1500000]}
   };
   function singoUnmatched(item){
     if(resetUnmatched){
@@ -2301,7 +2301,19 @@ function applyMatchRules(withdrawals, resetUnmatched){
       var c=SINGO[item.name];
       if(!c||c.rent!==isRent) return;
       var hit=-1;
-      for(var i=0;i<withdrawals.length;i++){
+      // 1순위(컨설팅 보수료만): 거래기록에 '컨설팅'이 적힌 거래 중 상대방(또는 이름)이 맞는 가장 큰 금액
+      if(!isRent){
+        for(var j=0;j<withdrawals.length;j++){
+          if(usedIdx[j]) continue;
+          var wj=withdrawals[j];
+          var dj=(wj.desc+"|"+wj.content).toLowerCase();
+          if(dj.indexOf("컨설팅")<0) continue;
+          if(!(kwMatch(c.kw,dj)||dj.indexOf(c.alt)>=0)) continue;
+          if(hit<0||wj.amt>withdrawals[hit].amt) hit=j;
+        }
+      }
+      // 2순위(기존 기준): 상대방 키워드 + 금액으로 구분
+      if(hit<0) for(var i=0;i<withdrawals.length;i++){
         if(usedIdx[i]) continue;
         var w=withdrawals[i];
         var descAll=(w.desc+"|"+w.content).toLowerCase();
